@@ -1,5 +1,4 @@
 #include "mod/MyMod.h"
+#include <pl/Mod.h>
 
-#include <pl/Mod.hpp>
-
-PL_REGISTER_MOD(clange_me::ClangeMeMod, clange_me::ClangeMeMod::instance());
+PL_REGISTER_MOD(hotbar_buttons::HotbarButtonsMod, hotbar_buttons::HotbarButtonsMod::getInstance());

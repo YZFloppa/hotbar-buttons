@@ -1,30 +1,52 @@
 #pragma once
-
-#include <optional>
-
 #include "mod/Config.h"
+#include <array>
 
-#include <pl/Mod.hpp>
+namespace ll::mod {
+class NativeMod;
+}
 
-namespace clange_me {
+namespace hotbar_buttons {
 
-class ClangeMeMod {
-  public:
-    static ClangeMeMod &instance();
+struct HotbarButton {
+    int slotIndex = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float size = 44.0f;
 
-    ClangeMeMod();
+    bool contains(float px, float py) const {
+        return px >= x && px <= (x + size) && py >= y && py <= (y + size);
+    }
+};
 
-    [[nodiscard]] ll::mod::NativeMod &getSelf() const { return mSelf; }
-
+class HotbarButtonsMod {
+public:
+    HotbarButtonsMod();
     bool load();
     bool enable();
     bool disable();
     bool unload();
 
-  private:
-    ll::mod::NativeMod &mSelf;
-    ModConfig mConfig;
-    std::optional<pl::config::ConfigFile<ModConfig>> mConfigFile;
+    ll::mod::NativeMod& getSelf() const { return mSelf; }
+    static HotbarButtonsMod& getInstance();
+
+private:
+    void syncButtonsFromConfig();
+    void savePositionsToConfig();
+    bool handleTouch(int action, float x, float y);
+    void selectHotbarSlot(int slotIndex);
+
+    ll::mod::NativeMod& mSelf;
+    ModConfig mConfig{};
+    bool mEnabled = false;
+    std::array<HotbarButton, 9> mButtons{};
+
+    int mDraggingSlot = -1;
+    bool mDidDrag = false;
+    float mTouchStartX = 0.0f;
+    float mTouchStartY = 0.0f;
+    float mDragOffsetX = 0.0f;
+    float mDragOffsetY = 0.0f;
 };
 
-} // namespace clange_me
+} // namespace hotbar_buttons

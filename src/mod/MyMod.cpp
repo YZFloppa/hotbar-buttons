@@ -1,71 +1,131 @@
 #include "mod/MyMod.h"
+#include <cmath>
+#include <ll/api/mod/NativeMod.h>
+#include <pl/Config.h>
+#include <pl/Input.hpp>
 
-#include <filesystem>
+namespace hotbar_buttons {
+namespace {
+constexpr int kActionDown = 0;
+constexpr int kActionUp = 1;
+constexpr int kActionMove = 2;
+constexpr int kActionCancel = 3;
+constexpr float kDragThreshold = 8.0f;
+}
 
-#include <pl/Mod.hpp>
+HotbarButtonsMod::HotbarButtonsMod() : mSelf(*ll::mod::NativeMod::current()) {}
 
-namespace clange_me {
-
-ClangeMeMod &ClangeMeMod::instance() {
-    static ClangeMeMod instance;
+HotbarButtonsMod& HotbarButtonsMod::getInstance() {
+    static HotbarButtonsMod instance;
     return instance;
 }
 
-ClangeMeMod::ClangeMeMod() : mSelf(*ll::mod::NativeMod::current()) {}
-
-bool ClangeMeMod::load() {
-    auto &self = getSelf();
-    self.getLogger().debug("Loading...");
-
-    std::error_code ec;
-    std::filesystem::create_directories(self.getDataDir(), ec);
-    if (ec) {
-        self.getLogger().error("Failed to create data directory {}: {}", self.getDataDir().string(),
-                               ec.message());
-        return false;
-    }
-
-    std::filesystem::create_directories(self.getConfigDir(), ec);
-    if (ec) {
-        self.getLogger().error("Failed to create config directory {}: {}",
-                               self.getConfigDir().string(), ec.message());
-        return false;
-    }
-
-    mConfigFile.emplace();
-    if (!mConfigFile->load()) {
-        self.getLogger().warn("Failed to load typed config");
-        return false;
-    }
-    mConfig = mConfigFile->value();
-
-    self.getLogger().info("Loaded {} from {}", self.getName(), self.getModDir().string());
+bool HotbarButtonsMod::load() {
+    auto configPath = getSelf().getConfigDir() / "config.json";
+    pl::config::ConfigFile<ModConfig> cfg(configPath);
+    cfg.loadOrCreate(mConfig);
+    syncButtonsFromConfig();
     return true;
 }
 
-bool ClangeMeMod::enable() {
-    auto &self = getSelf();
-    self.getLogger().debug("Enabling...");
-    if (!mConfig.enabled) {
-        self.getLogger().info("clange_me is disabled by config");
+bool HotbarButtonsMod::enable() {
+    mEnabled = mConfig.enabled;
+    syncButtonsFromConfig();
+    pl::input::registerTouchCallback([this](const pl::input::TouchEvent& event) {
+        if (!mEnabled) return false;
+        return handleTouch(event.action, event.x, event.y);
+    });
+    getSelf().getLogger().info(
+        "Hotbar Buttons enabled (locked: {}).",
+        mConfig.locked ? "true" : "false"
+    );
+    return true;
+}
+
+bool HotbarButtonsMod::disable() {
+    mEnabled = false;
+    return true;
+}
+
+bool HotbarButtonsMod::unload() {
+    mEnabled = false;
+    return true;
+}
+
+void HotbarButtonsMod::syncButtonsFromConfig() {
+    const float size = static_cast<float>(mConfig.buttonSizeDp);
+    for (int i = 0; i < 9; ++i) {
+        mButtons[i].slotIndex = i;
+        mButtons[i].x = mConfig.positions[i].x;
+        mButtons[i].y = mConfig.positions[i].y;
+        mButtons[i].size = size;
+    }
+}
+
+void HotbarButtonsMod::savePositionsToConfig() {
+    for (int i = 0; i < 9; ++i) {
+        mConfig.positions[i].x = mButtons[i].x;
+        mConfig.positions[i].y = mButtons[i].y;
+    }
+    auto configPath = getSelf().getConfigDir() / "config.json";
+    pl::config::ConfigFile<ModConfig> cfg(configPath);
+    cfg.save(mConfig);
+}
+
+bool HotbarButtonsMod::handleTouch(int action, float x, float y) {
+    if (action == kActionDown) {
+        for (const auto& btn : mButtons) {
+            if (btn.contains(x, y)) {
+                if (mConfig.locked) {
+                    selectHotbarSlot(btn.slotIndex);
+                    return true;
+                }
+                mDraggingSlot = btn.slotIndex;
+                mDidDrag = false;
+                mTouchStartX = x;
+                mTouchStartY = y;
+                mDragOffsetX = x - btn.x;
+                mDragOffsetY = y - btn.y;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (mDraggingSlot < 0) {
+        return false;
+    }
+
+    if (action == kActionMove) {
+        float dx = x - mTouchStartX;
+        float dy = y - mTouchStartY;
+        if (!mDidDrag && std::hypot(dx, dy) >= kDragThreshold) {
+            mDidDrag = true;
+        }
+        if (mDidDrag) {
+            mButtons[mDraggingSlot].x = x - mDragOffsetX;
+            mButtons[mDraggingSlot].y = y - mDragOffsetY;
+        }
         return true;
     }
 
-    self.getLogger().info("Config message: {}", mConfig.message);
-    return true;
+    if (action == kActionUp || action == kActionCancel) {
+        int slot = mDraggingSlot;
+        mDraggingSlot = -1;
+        if (mDidDrag) {
+            savePositionsToConfig();
+        } else if (action == kActionUp) {
+            selectHotbarSlot(slot);
+        }
+        mDidDrag = false;
+        return true;
+    }
+
+    return false;
 }
 
-bool ClangeMeMod::disable() {
-    getSelf().getLogger().debug("Disabling...");
-    // Undo enable-time state here.
-    return true;
+void HotbarButtonsMod::selectHotbarSlot(int slotIndex) {
+    getSelf().getLogger().debug("Selected hotbar slot {}", slotIndex + 1);
 }
 
-bool ClangeMeMod::unload() {
-    getSelf().getLogger().debug("Unloading...");
-    // Release load-time resources here.
-    mConfigFile.reset();
-    return true;
-}
-
-} // namespace clange_me
+} // namespace hotbar_buttons
